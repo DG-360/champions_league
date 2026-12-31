@@ -1,4 +1,4 @@
-// Rules for the cppl2027 database. GitHub Actions use a service account,
+// Rules for the cppl2027 database: both leagues. GitHub Actions use a service account,
 // which is not limited by these rules.
 {
   "rules": {
@@ -150,6 +150,158 @@
         ".write": "auth != null && root.child('cl2627').child('admins/' + auth.uid).val() === true",
         "$code": {
           ".validate": "newData.isString() && newData.val().length <= 120000 && newData.val().matches(/^data:image\\/(png|jpeg|webp);base64,[A-Za-z0-9+\\/=]+$/)"
+        }
+      }
+    },
+    "pl2627": {
+      ".read": true,
+      "players": {
+        "$pid": {
+          ".write": "(auth != null && auth.uid === $pid && !data.exists() && newData.exists() && !root.child('pl2627').child('removed/' + $pid).exists()) || (auth != null && root.child('pl2627').child('admins/' + auth.uid).val() === true && !newData.exists())",
+          ".validate": "newData.hasChildren(['name'])",
+          "name": {
+            ".validate": "newData.isString() && newData.val().length >= 2 && newData.val().length <= 22 && (!data.exists() || data.val() === newData.val())"
+          },
+          "ci": {
+            ".write": "auth != null && auth.uid === $pid && data.parent().exists()",
+            ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() < 100 && newData.val() % 1 === 0"
+          },
+          "photo": {
+            ".write": "auth != null && auth.uid === $pid && data.parent().exists()",
+            ".validate": "newData.isString() && newData.val().length <= 120000 && newData.val().matches(/^data:image\\/(png|jpeg|webp);base64,[A-Za-z0-9+\\/=]+$/)"
+          },
+          "joined": {
+            ".validate": "newData.isNumber()"
+          },
+          "$other": {
+            ".validate": false
+          }
+        }
+      },
+      "preds": {
+        "$mid": {
+          "$pid": {
+            ".write": "auth != null && root.child('pl2627').child('admins/' + auth.uid).val() === true && (!newData.exists() || (newData.hasChildren(['h','a']) && root.child('pl2627').child('players/' + $pid).exists()))",
+            "h": {
+              ".write": "auth != null && auth.uid === $pid && auth != null && root.child('pl2627').child('players/' + auth.uid).exists() && root.child('pl2627').child('fixtures/' + $mid).exists() && !root.child('pl2627').child('results/' + $mid).exists() && now < (root.child('pl2627').child('kickoffs/' + $mid).exists() ? root.child('pl2627').child('kickoffs/' + $mid).val() : root.child('pl2627').child('fixtures/' + $mid + '/k').val()) * 1000",
+              ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 99 && newData.val() % 1 === 0"
+            },
+            "a": {
+              ".write": "auth != null && auth.uid === $pid && auth != null && root.child('pl2627').child('players/' + auth.uid).exists() && root.child('pl2627').child('fixtures/' + $mid).exists() && !root.child('pl2627').child('results/' + $mid).exists() && now < (root.child('pl2627').child('kickoffs/' + $mid).exists() ? root.child('pl2627').child('kickoffs/' + $mid).val() : root.child('pl2627').child('fixtures/' + $mid + '/k').val()) * 1000",
+              ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 99 && newData.val() % 1 === 0"
+            },
+            "$other": {
+              ".validate": false
+            }
+          },
+          ".write": "auth != null && root.child('pl2627').child('admins/' + auth.uid).val() === true && !newData.exists()"
+        }
+      },
+      "titles": {
+        "$pid": {
+          ".write": "auth != null && root.child('pl2627').child('admins/' + auth.uid).val() === true && !newData.exists()",
+          "first": {
+            ".write": "auth != null && auth.uid === $pid && auth != null && root.child('pl2627').child('players/' + auth.uid).exists() && now < root.child('pl2627').child('meta/titleDeadline').val() && root.child('pl2627').child('meta/titleDeadline').isNumber()",
+            ".validate": "newData.isString() && newData.val().matches(/^[A-Z]{3}$/) && newData.parent().child('second').val() !== newData.val()"
+          },
+          "second": {
+            ".write": "auth != null && auth.uid === $pid && auth != null && root.child('pl2627').child('players/' + auth.uid).exists() && now < root.child('pl2627').child('meta/titleDeadline').val() && root.child('pl2627').child('meta/titleDeadline').isNumber()",
+            ".validate": "newData.isString() && newData.val().matches(/^[A-Z]{3}$/) && newData.parent().child('first').val() !== newData.val()"
+          },
+          "$other": {
+            ".validate": false
+          }
+        }
+      },
+      "boots": {
+        "$pid": {
+          ".write": "auth != null && root.child('pl2627').child('admins/' + auth.uid).val() === true && !newData.exists()"
+        }
+      },
+      "fans": {
+        "$pid": {
+          ".write": "(auth != null && auth.uid === $pid && auth != null && root.child('pl2627').child('players/' + auth.uid).exists()) || (auth != null && root.child('pl2627').child('admins/' + auth.uid).val() === true && !newData.exists())",
+          ".validate": "newData.isString() && newData.val().matches(/^[A-Z]{3}$/)"
+        }
+      },
+      "fanzone": {
+        "$mid": {
+          "posts": {
+            "$postId": {
+              ".write": "(auth != null && root.child('pl2627').child('players/' + auth.uid).exists() && !data.exists() && newData.child('p').val() === auth.uid && root.child('pl2627').child('fans/' + auth.uid).exists() && (root.child('pl2627').child('fans/' + auth.uid).val() === root.child('pl2627').child('fixtures/' + $mid + '/h').val() || root.child('pl2627').child('fans/' + auth.uid).val() === root.child('pl2627').child('fixtures/' + $mid + '/a').val())) || (auth != null && data.child('p').val() === auth.uid && !newData.exists()) || (auth != null && root.child('pl2627').child('admins/' + auth.uid).val() === true && !newData.exists())",
+              ".validate": "$postId.matches(/^-[A-Za-z0-9_-]{19}$/) && newData.hasChildren(['p','text','t'])",
+              "p": {
+                ".validate": "newData.val() === auth.uid"
+              },
+              "text": {
+                ".validate": "newData.isString() && newData.val().length >= 1 && newData.val().length <= 180"
+              },
+              "t": {
+                ".validate": "newData.val() === now"
+              },
+              "$other": {
+                ".validate": false
+              }
+            }
+          },
+          "reactions": {
+            "$postId": {
+              ".write": "!newData.exists() && ((auth != null && root.child('pl2627').child('admins/' + auth.uid).val() === true) || (auth != null && root.child('pl2627').child('fanzone/' + $mid + '/posts/' + $postId + '/p').val() === auth.uid))",
+              "$pid": {
+                ".write": "(auth != null && auth.uid === $pid && auth != null && root.child('pl2627').child('players/' + auth.uid).exists() && root.child('pl2627').child('fanzone/' + $mid + '/posts/' + $postId).exists()) || (auth != null && root.child('pl2627').child('admins/' + auth.uid).val() === true && !newData.exists())",
+                ".validate": "newData.val() === '😂' || newData.val() === '🔥' || newData.val() === '👏' || newData.val() === '😡' || newData.val() === '💀' || newData.val() === '❤️'"
+              }
+            }
+          }
+        }
+      },
+      "removed": {
+        "$pid": {
+          ".write": "auth != null && root.child('pl2627').child('admins/' + auth.uid).val() === true",
+          ".validate": "newData.val() === true"
+        }
+      },
+      "results": {
+        "$mid": {
+          ".write": "auth != null && root.child('pl2627').child('admins/' + auth.uid).val() === true",
+          ".validate": "newData.hasChildren(['h','a'])",
+          "h": {
+            ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 99 && newData.val() % 1 === 0"
+          },
+          "a": {
+            ".validate": "newData.isNumber() && newData.val() >= 0 && newData.val() <= 99 && newData.val() % 1 === 0"
+          }
+        }
+      },
+      "kickoffs": {
+        "$mid": {
+          ".write": "auth != null && root.child('pl2627').child('admins/' + auth.uid).val() === true",
+          ".validate": "newData.isNumber() && newData.val() > 0"
+        }
+      },
+      "modelContext": {
+        "$mid": {
+          ".write": "auth != null && root.child('pl2627').child('admins/' + auth.uid).val() === true"
+        }
+      },
+      "final": {
+        ".write": "auth != null && root.child('pl2627').child('admins/' + auth.uid).val() === true"
+      },
+      "scorers": {
+        "$sid": {
+          ".write": "auth != null && root.child('pl2627').child('admins/' + auth.uid).val() === true"
+        }
+      },
+      "crests": {
+        ".write": "auth != null && root.child('pl2627').child('admins/' + auth.uid).val() === true",
+        "$code": {
+          ".validate": "newData.isString() && newData.val().length <= 120000 && newData.val().matches(/^data:image\\/(png|jpeg|webp);base64,[A-Za-z0-9+\\/=]+$/)"
+        }
+      },
+      "predictionAudit": {
+        "$key": {
+          ".write": "auth != null && root.child('pl2627').child('admins/' + auth.uid).val() === true && !data.exists()",
+          ".validate": "newData.child('submittedByAdminId').val() === auth.uid && newData.child('timestamp').val() === now"
         }
       }
     }
