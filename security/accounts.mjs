@@ -3,6 +3,7 @@
 
      node accounts.mjs copy-old [--apply]    copy data from the old database
      node accounts.mjs migrate [--apply]     give existing players real logins
+     node accounts.mjs keep-passwords [--apply]   let players use their old passwords
      node accounts.mjs make-admin <name>
      node accounts.mjs set-password <name>   new temporary password
      node accounts.mjs delete-login <name>   after removing a player in the app
@@ -102,8 +103,26 @@ async function copyOld(){
   if (apply) await root.update(d);
 }
 
+/* Imports the old password fingerprints into Firebase Authentication, so every
+   player signs in as before. Firebase re-hashes each one at the next sign-in. */
+async function keepPasswords(){
+  const r = await fetch(OLD.replace(".json", "/players.json"));
+  if (!r.ok) throw new Error(`Could not read the old database: HTTP ${r.status}`);
+  const old = await r.json(), users = [];
+  for (const [uid, p] of Object.entries(await getPlayers())){
+    if (!old[uid]) { console.log(`not in the old database, left alone: ${p.name}`); continue; }
+    if (old[uid].name !== p.name || !/^[0-9a-f]{64}$/.test(old[uid].pw || "")) throw new Error(`${p.name}: old login data is not usable`);
+    users.push({ uid, email: email(p.name), passwordHash: Buffer.from(old[uid].pw, "hex"), passwordSalt: Buffer.from("cl2627::") });
+  }
+  console.log(`${apply ? "Restoring" : "Would restore"} old passwords for ${users.length} players`);
+  if (!apply) return;
+  const done = await auth.importUsers(users, { hash: { algorithm: "SHA256", rounds: 1 } });
+  if (done.failureCount) throw new Error(done.errors.map(e => `${users[e.index].uid}: ${e.error.message}`).join("; "));
+  console.log(`restored: ${done.successCount}`);
+}
+
 const commands = {
-  migrate, "copy-old": copyOld,
+  migrate, "copy-old": copyOld, "keep-passwords": keepPasswords,
   "make-admin": async () => {
     const pid = await playerId();
     if (!await find(auth.getUser(pid))) throw new Error("That player has no login yet; run migrate first");
@@ -122,6 +141,6 @@ const commands = {
   }
 };
 try {
-  if (!commands[cmd] || (!name && !["migrate", "copy-old"].includes(cmd))) throw new Error("See the top of accounts.mjs for usage");
+  if (!commands[cmd] || (!name && !["migrate", "copy-old", "keep-passwords"].includes(cmd))) throw new Error("See the top of accounts.mjs for usage");
   await commands[cmd](); process.exit(0);
 } catch (e){ console.error("ERROR:", e.message); process.exit(1); }

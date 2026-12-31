@@ -15,10 +15,10 @@ the old, open database until step 5.
        export FIREBASE_DB_URL=https://cppl2027-default-rtdb.firebaseio.com
        node accounts.mjs copy-old           # preview, then again with --apply
        node accounts.mjs migrate            # preview, then again with --apply
+       node accounts.mjs keep-passwords     # preview, then again with --apply
        node accounts.mjs make-admin "Your Player Name"
 
-   Temporary passwords are saved in `~/.ucl-accounts/temp-passwords.txt`. Send each
-   player only their own. They change it with the 🔑 button.
+   Players keep their old passwords. Anyone can change theirs with the 🔑 button.
 5. **Merge to `main`.** Check sign-in, a prediction, admin mode and all three Actions.
    Predictions made on the old site after step 4 are not carried over.
 6. Delete the key file from your computer, or keep it somewhere private.
@@ -27,11 +27,13 @@ the old, open database until step 5.
 
 ## Later
 
-- Forgotten password: `node accounts.mjs set-password "Name"`
+- Forgotten password: `node accounts.mjs set-password "Name"` saves a temporary one
+  in `~/.ucl-accounts/temp-passwords.txt`
 - After removing a player in the app: `node accounts.mjs delete-login "Name"`
 
 ## Still public
 
 Names, photos and predictions can be read by anyone who queries the database
 directly, including predictions before kick-off. The old database still holds the
-old password hashes and the Premier League data. Only its owner can lock it.
+old password hashes, which still match the logins of players who have not changed
+their password, and the Premier League data. Only its owner can lock it.
