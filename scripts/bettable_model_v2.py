@@ -82,6 +82,15 @@ def http_json(url,method="GET",payload=None,headers=None):
  with urllib.request.urlopen(req,timeout=35) as r:
   raw=r.read().decode(); return json.loads(raw) if raw else None
 
+def firebase_auth_header():
+ """Short-lived token from the FIREBASE_SERVICE_ACCOUNT secret, for writing."""
+ raw=os.environ.get("FIREBASE_SERVICE_ACCOUNT","").strip()
+ if not raw:raise SystemExit("FIREBASE_SERVICE_ACCOUNT secret is missing")
+ from google.oauth2 import service_account
+ from google.auth.transport.requests import Request
+ c=service_account.Credentials.from_service_account_info(json.loads(raw),scopes=["https://www.googleapis.com/auth/firebase.database","https://www.googleapis.com/auth/userinfo.email"])
+ c.refresh(Request());return {"Authorization":f"Bearer {c.token}"}
+
 def parse_score(raw):
  n=re.findall(r"\d+",str(raw or "")); return (int(n[0]),int(n[1])) if len(n)>=2 else None
 
@@ -261,7 +270,7 @@ def main():
  lr=model.named_steps["lr"];sc=model.named_steps["scale"]
  meta={"selectedModel":MODEL_NAME,"modelVersion":MODEL_VERSION,"historyMatches":len(rows),"historySeasons":f"{HIST_YEARS[0]}/{str(HIST_YEARS[0]+1)[-2:]}–{HIST_YEARS[-1]}/{str(HIST_YEARS[-1]+1)[-2:]}","currentRound":mw,"features":["UCL Elo difference","previous 5 same-phase UCL result-form difference","previous 5 same-phase UCL goal-difference difference","phase indicator","previous 5 matches in all competitions","user score predictions weighted by predicted winning margin","online injury/availability research","online tactical-preview research"],"coefficients":{"recentAllCompetitionFormLogit":RECENT_FORM_LOGIT,"recentAllCompetitionGoalDiffLogit":RECENT_GD_LOGIT,"injuryLogitPerLevel":INJURY_LOGIT_PER_LEVEL,"tacticalLogitPerLevel":TACTICAL_LOGIT_PER_LEVEL,"maxContextShift":MAX_CONTEXT_SHIFT,"crowdMaxBlend":CROWD_MAX_BLEND,"crowdMarginWeightStep":CROWD_MARGIN_STEP},"trained":{"classes":list(map(str,lr.classes_)),"coef":lr.coef_.tolist(),"intercept":lr.intercept_.tolist(),"scalerMean":sc.mean_.tolist(),"scalerScale":sc.scale_.tolist()},"m3":{"liveAdjustment":{"injury_logit_per_level":0,"tactical_logit_per_level":0,"uncertainty_temperature":0,"max_abs_logit_shift":0}},"bettable":{"min_prob":.58,"min_margin":.08},"weeklyCalculation":{"windowHoursBeforeFirstKickoff":[RUN_WINDOW_MIN_H,RUN_WINDOW_MAX_H],"webResearchCached":True},"updated":int(datetime.now(timezone.utc).timestamp()*1000)}
  payload={"modelPredictions":out,"modelMeta":meta,"modelResearch":research}
- if args.publish:http_json(f"{db}/{ROOT}.json",method="PATCH",payload=payload);print(f"[ucl-model] published {len(out)} hybrid predictions for MD{mw}")
+ if args.publish:http_json(f"{db}/{ROOT}.json",method="PATCH",payload=payload,headers=firebase_auth_header());print(f"[ucl-model] published {len(out)} hybrid predictions for MD{mw}")
  else:print(json.dumps(payload,indent=2))
 
 if __name__=="__main__":main()

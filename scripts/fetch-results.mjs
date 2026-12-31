@@ -4,6 +4,7 @@
    fixture list (last checked 2026-09-07) before anything is published. */
 
 import { createHash } from "node:crypto";
+import { firebaseAuthHeader } from "./firebase-token.mjs";
 
 const ROOT = "cl2627";
 const COMPETITION = "CL";
@@ -329,11 +330,11 @@ async function main(){
   validateAgainstUefa(matches);
 
   const [existingResults,existingFixtures,existingTeams,existingPreds,existingKickoffs] = await Promise.all([
-    getJson(`${dbUrl}/${ROOT}/results.json`).catch(()=>({})),
-    getJson(`${dbUrl}/${ROOT}/fixtures.json`).catch(()=>({})),
-    getJson(`${dbUrl}/${ROOT}/teams.json`).catch(()=>({})),
-    getJson(`${dbUrl}/${ROOT}/preds.json`).catch(()=>({})),
-    getJson(`${dbUrl}/${ROOT}/kickoffs.json`).catch(()=>({}))
+    getJson(`${dbUrl}/${ROOT}/results.json`),
+    getJson(`${dbUrl}/${ROOT}/fixtures.json`),
+    getJson(`${dbUrl}/${ROOT}/teams.json`),
+    getJson(`${dbUrl}/${ROOT}/preds.json`),
+    getJson(`${dbUrl}/${ROOT}/kickoffs.json`)
   ]);
   const results0=existingResults||{}, fixtures0=existingFixtures||{}, teams0=existingTeams||{}, preds0=existingPreds||{}, kick0=existingKickoffs||{};
   const updates={}, teamCodes=new Set(), currentFixtureIds=new Set(), byApiId=new Map();
@@ -386,12 +387,16 @@ async function main(){
   updates["meta/lastFixtureSync"]=Date.now();
   updates["meta/fixtureCount"]=matches.length;
   updates["meta/teamCount"]=teamCodes.size;
+  /* The database rules close the champion/runner-up picks at this time. */
+  const md3=Object.entries(updates).filter(([p,v])=>p.startsWith("fixtures/")&&v&&v.mw===3)
+    .map(([,v])=>(updates[`kickoffs/${v.id}`]||kick0[v.id]||v.k)*1000);
+  if(md3.length) updates["meta/titleDeadline"]=Math.min(...md3);
   updates["meta/fixtureValidation"]="UEFA.com official 2026/27 league-phase list · verified 2026-09-07";
 
   say(`${matches.length} fixtures · ${teamCodes.size} teams · ${resultWrites} finished result writes`);
   if(dry){say("DRY RUN — nothing written");return;}
 
-  const r=await fetch(`${dbUrl}/${ROOT}.json`,{method:"PATCH",headers:{"Content-Type":"application/json"},body:JSON.stringify(updates)});
+  const r=await fetch(`${dbUrl}/${ROOT}.json`,{method:"PATCH",headers:{"Content-Type":"application/json",...await firebaseAuthHeader()},body:JSON.stringify(updates)});
   if(!r.ok) throw new Error(`Firebase write failed ${r.status}: ${(await r.text()).slice(0,500)}`);
   say("Firebase sync complete");
 }

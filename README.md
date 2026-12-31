@@ -12,8 +12,8 @@ If this folder is pushed to a repository named `DG-360/champions_league` and Git
 
 - Separate Champions League player accounts and passwords
 - Remember last-used player on each device
-- Admin mode with the same existing admin key behavior
-- Admin password reset and delete-user controls
+- Admin mode for accounts marked as admin (see `security/SETUP.md`)
+- Admin delete-user control; password resets use `security/accounts.mjs`
 - Admin manual result entry / correction
 - Admin kick-off time overrides
 - Club crest/logo upload, including multi-file crest upload
@@ -39,6 +39,7 @@ The Premier League app uses its own root, so accounts, predictions, results, cre
 
 1. Create a new GitHub repository named `champions_league` under `DG-360`.
 2. In the new repository go to **Settings → Secrets and variables → Actions** and add a repository secret named **`TK2`** containing the same football-data.org API token used by the Premier League repository. GitHub does not automatically copy repository secrets to a new repository.
+   Also add **`FIREBASE_SERVICE_ACCOUNT`**, described in `security/SETUP.md`.
 3. Upload/push the contents of this folder to the repository root.
 4. Open **Actions → Sync Champions League fixtures and results → Run workflow** once. The workflow then runs hourly automatically.
 5. Open **Actions → Update Champions League Betable model → Run workflow** once after the fixture sync. If it happens to run before fixtures exist, it exits cleanly and waits for the next run.

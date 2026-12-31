@@ -18,6 +18,7 @@
    - one useful current / viral matchup story.
 */
 
+import { firebaseAuthHeader } from "./firebase-token.mjs";
 const ROOT = "cl2627";
 const DB = (process.env.FIREBASE_DB_URL || "").trim().replace(/\/$/, "");
 const FORCE = ["1","true"].includes(String(process.env.FORCE_SPOTLIGHT || "").toLowerCase());
@@ -243,7 +244,7 @@ async function main(){
   }
 
   const payload={version:SPOTLIGHT_VERSION,matchday:md,generatedAt:Date.now(),firstKickoff:first,selectionMethod:"82% matchup stature + 10% balanced fan interest + 8% credible matchup news, with small H2H bonus",items};
-  const r=await fetch(`${DB}/${ROOT}/weeklySpotlight.json`,{method:"PUT",headers:{"Content-Type":"application/json"},body:JSON.stringify(payload)});
+  const r=await fetch(`${DB}/${ROOT}/weeklySpotlight.json`,{method:"PUT",headers:{"Content-Type":"application/json",...await firebaseAuthHeader()},body:JSON.stringify(payload)});
   if(!r.ok)throw new Error(`Firebase write failed ${r.status}: ${(await r.text()).slice(0,300)}`);
   console.log(`[spotlight] published v${SPOTLIGHT_VERSION} MD${md}: ${items.map(x=>x.home+" v "+x.away).join(" · ")}`);
 }
