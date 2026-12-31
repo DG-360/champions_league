@@ -4,6 +4,8 @@
    - matches in the next two weeks are checked against UEFA's own match feed,
      and UEFA's kick-off time wins if the two differ
    - a match that has started can never be reopened by a bad time
+   - a new score is saved only when UEFA shows the same final score, and scores
+     from the last week are compared with UEFA's again on every run
    With LOOP=1 a run that starts within 10 hours of a match stays alive, because
    GitHub often delays scheduled runs by hours. It sleeps until nextCheck(). */
 
@@ -318,11 +320,12 @@ function nextCheck(kickoffs, now){
 async function uefaMatches(now){
   const day = s => new Date(s * 1000).toISOString().slice(0, 10);
   const season = new Date((now + 183 * DAY) * 1000).getUTCFullYear();
-  const list = await getJson(`https://match.uefa.com/v5/matches?competitionId=1&seasonYear=${season}&phase=ALL&order=ASC&offset=0&limit=200&fromDate=${day(now - 3 * DAY)}&toDate=${day(now + 30 * DAY)}`);
+  const list = await getJson(`https://match.uefa.com/v5/matches?competitionId=1&seasonYear=${season}&phase=ALL&order=ASC&offset=0&limit=200&fromDate=${day(now - 7 * DAY)}&toDate=${day(now + 30 * DAY)}`);
   if (!Array.isArray(list)) throw new Error("unexpected answer");
   return list.map(x => ({
     name: `${canonicalName({ name: x.homeTeam?.internationalName })} v ${canonicalName({ name: x.awayTeam?.internationalName })}`,
-    k: Math.floor(Date.parse(x.kickOffTime?.dateTime) / 1000), status: String(x.status || "").toUpperCase()
+    k: Math.floor(Date.parse(x.kickOffTime?.dateTime) / 1000), status: String(x.status || "").toUpperCase(),
+    score: String(x.status || "").toUpperCase() === "FINISHED" && Number.isInteger(x.score?.total?.home) && Number.isInteger(x.score?.total?.away) ? x.score : null
   })).filter(x => Number.isFinite(x.k));
 }
 
@@ -344,7 +347,28 @@ function safeKickoff(m, fx, old, uefa, now, problems, changes){
     k = old.k;
   }
   if (old && old.k !== k) changes.push(`${name}: kick-off moved from ${when(old.k)} to ${when(k)}`);
-  return { k, started, verified: !!u };
+  return { k, started, verified: !!u, score: u?.score || null };
+}
+
+/* Decides which score to save, if any. Without a final score from UEFA, a new
+   score waits up to 6 hours and is then saved and reported. A shoot-out may be
+   counted in the other source's score, so both ways of counting are accepted. */
+function safeResult(name, rr, old, uefa, k, now, problems){
+  const same = r => { const t = uefa.total, p = uefa.penalty; return (r.h === t.home && r.a === t.away) || (!!p && r.h === t.home + p.home && r.a === t.away + p.away); };
+  const text = r => `${r.h}-${r.a}`, official = uefa && `${uefa.total.home}-${uefa.total.away}`;
+  let out = rr && (!old || old.src === "auto") ? rr : null;
+  if (out && uefa && !same(out)){
+    if (!old) problems.push(`${name}: result not saved, football-data says ${text(out)} but UEFA says ${official}`);
+    out = null;
+  } else if (out && !uefa && old && text(out) !== text(old)){
+    problems.push(`${name}: the site has ${text(old)} but football-data now says ${text(out)}; not changed because UEFA could not confirm it`);
+    out = null;
+  } else if (out && !uefa && !old){
+    if (k > now - 6 * HOUR){ say(`${name}: ${text(out)} is waiting for UEFA's final score`); out = null; }
+    else problems.push(`${name}: ${text(out)} was saved without UEFA confirming it`);
+  }
+  if (!out && old && uefa && !same(old)) problems.push(`${name}: the site has ${text(old)} but UEFA says ${official}; please correct it`);
+  return out;
 }
 
 async function getJson(url,opts={}){
@@ -406,8 +430,8 @@ async function main(){
     currentFixtureIds.add(fx.id);
     if (fx.apiId != null) byApiId.set(String(fx.apiId),fx);
     updates[`fixtures/${fx.id}`]=fx;
-    const rr=resultPayload(m),oldResult=results0[fx.id];
-    if(rr&&(!oldResult||oldResult.src==="auto")){updates[`results/${fx.id}`]=rr;resultWrites++;}
+    const rr=safeResult(pairName(m),resultPayload(m),results0[fx.id],kick.score,fx.k,now,problems);
+    if(rr){updates[`results/${fx.id}`]=rr;resultWrites++;}
   }
 
   if (complete) for (const [oldId,oldFx] of Object.entries(fixtures0)){

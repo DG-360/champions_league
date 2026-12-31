@@ -46,7 +46,20 @@ if (process.env.SYNC_CASE){                       // child: replace the network,
   });
   const deletes = w => Object.entries(w).filter(([k, v]) => v === null && !k.startsWith("meta/") && !k.startsWith("kickoffs/")).length;
   const k = r => r.w?.[`fixtures/${id}`]?.k, bad = r => r.w?.["meta/fixtureCheck"].problems.length;
+  /* Match X has just finished: football-data says 0-1. */
+  const over = (c, hours, score) => { const u = ux(c); c.db.fixtures[id].k = now - hours * H; c.fd[X].utcDate = u.kickOffTime.dateTime = iso(now - hours * H);
+    c.fd[X].status = "FINISHED"; c.fd[X].score = { fullTime: { home: 0, away: 1 } }; u.status = score ? "FINISHED" : "LIVE"; if (score) u.score = score; };
+  const total = (home, away) => ({ regular: { home, away }, total: { home, away } }), res = r => r.w[`results/${id}`];
   const cases = {
+    "score confirmed: saved": [c => over(c, 2, total(0, 1)), r => r.exit === 0 && res(r).h === 0 && res(r).a === 1],
+    "scores differ: not saved, reported": [c => over(c, 2, total(0, 0)), r => r.exit === 1 && !res(r)],
+    "UEFA match still running: wait": [c => over(c, 2, null), r => r.exit === 0 && !res(r)],
+    "still unconfirmed after 7 hours: saved, reported": [c => over(c, 7, null), r => r.exit === 1 && res(r)?.a === 1],
+    "saved score wrong, both sources agree: corrected": [c => { over(c, 20, total(0, 1)); c.db.results[id] = { h: 0, a: 0, src: "auto" }; }, r => r.exit === 0 && res(r).a === 1],
+    "saved score right, other source wrong: kept": [c => { over(c, 20, total(0, 0)); c.db.results[id] = { h: 0, a: 0, src: "auto" }; }, r => r.exit === 0 && !res(r)],
+    "manual score differs from UEFA: reported, kept": [c => { over(c, 20, total(0, 1)); c.db.results[id] = { h: 0, a: 0 }; }, r => r.exit === 1 && !res(r)],
+    "saved score changed without UEFA: reported, kept": [c => { over(c, 20, null); c.db.results[id] = { h: 0, a: 0, src: "auto" }; }, r => r.exit === 1 && !res(r)],
+    "shoot-out counted in the score: accepted": [c => { over(c, 3, { ...total(1, 1), penalty: { home: 3, away: 4 } }); c.fd[X].score.fullTime = { home: 4, away: 5 }; }, r => r.exit === 0 && res(r).a === 5],
     "all in order": [c => c, r => r.exit === 0 && bad(r) === 0 && deletes(r.w) === 0 && r.w[`fixtures/${id}`].checked],
     "both sources move a match": [c => { c.fd[X].utcDate = ux(c).kickOffTime.dateTime = iso(now + 30 * H); }, r => r.exit === 0 && k(r) === now + 30 * H && r.w["meta/fixtureCheck"].changes.length === 1],
     "only UEFA has the new, earlier time": [c => { ux(c).kickOffTime.dateTime = iso(now + 20 * H); }, r => k(r) === now + 20 * H],
