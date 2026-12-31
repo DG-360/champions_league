@@ -318,7 +318,7 @@ function nextCheck(kickoffs, now){
 async function uefaMatches(now){
   const day = s => new Date(s * 1000).toISOString().slice(0, 10);
   const season = new Date((now + 183 * DAY) * 1000).getUTCFullYear();
-  const list = await getJson(`https://match.uefa.com/v5/matches?competitionId=1&seasonYear=${season}&phase=ALL&order=ASC&offset=0&limit=200&fromDate=${day(now - 3 * DAY)}&toDate=${day(now + 15 * DAY)}`);
+  const list = await getJson(`https://match.uefa.com/v5/matches?competitionId=1&seasonYear=${season}&phase=ALL&order=ASC&offset=0&limit=200&fromDate=${day(now - 3 * DAY)}&toDate=${day(now + 30 * DAY)}`);
   if (!Array.isArray(list)) throw new Error("unexpected answer");
   return list.map(x => ({
     name: `${canonicalName({ name: x.homeTeam?.internationalName })} v ${canonicalName({ name: x.awayTeam?.internationalName })}`,
@@ -372,7 +372,7 @@ async function main(){
   const {good,complete}=checkPairings(matches,problems);
   matches=good;
   let uefa=null;
-  try{ uefa=await uefaMatches(now); if(!uefa.length) uefa=null; }
+  try{ uefa=await uefaMatches(now); say(`UEFA list: ${uefa.length} matches`); }
   catch(e){ say("UEFA list unavailable:",e?.message||String(e)); }
 
   const [existingResults,existingFixtures,existingTeams,existingPreds,existingKickoffs,meta0] = await Promise.all([
