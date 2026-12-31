@@ -4,8 +4,8 @@ on:
   push:
     branches: [main]
   schedule:
-    # GitHub often delays these by hours, so around matches the script itself
-    # stays running and checks every 30 minutes.
+    # GitHub often delays these by hours, so near a match the script stays
+    # running. It looks for results from 1 hour after kick-off, every 30 minutes.
     - cron: '7,37 * * * *'
   workflow_dispatch:
     inputs:

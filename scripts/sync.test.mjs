@@ -62,6 +62,11 @@ if (process.env.SYNC_CASE){                       // child: replace the network,
     "new result saved, manual result kept": [c => { delete c.db.results.fd_0; const i = c.fd.findIndex((m, n) => n && m.status === "FINISHED" && c.db.results["fd_" + n]); c.db.results["fd_" + i] = { h: 9, a: 9 }; c.manual = "results/fd_" + i; }, (r, c) => (r.w["results/fd_0"] || r.w["results/ucl_fcb_md1"]) && !(c.manual in r.w)]
   };
   let fails = 0;
+  const src = readFileSync(here + "fetch-results.mjs", "utf8"), at = src.indexOf("function nextCheck"), next = new Function("HOUR", src.slice(at, src.indexOf("\n}", at) + 2) + ";return nextCheck")(H);
+  for (const [label, got, want] of [["20h before", next([20 * H], 0), null], ["9h before", next([9 * H], 0), 8 * H], ["30 min before", next([H / 2], 0), 1.5 * H],
+    ["10 min after kick-off", next([-600], 0), H - 600], ["1h after", next([-H], 0), H / 2], ["3h after", next([-3 * H], 0), H / 2], ["7h after", next([-7 * H], 0), null],
+    ["early match on, late one coming", next([-0.5 * H, 1.75 * H], 0), 0.5 * H]])
+    if (got === want) console.log("ok   next check, " + label); else { fails++; console.log(`FAIL next check, ${label}: ${got} not ${want}`); }
   await Promise.all(Object.entries(cases).map(async ([name, [change, check]]) => {
     const c = base(); change(c);
     const r = await run(c, { SYNC_CASE: JSON.stringify(c) }); let ok = false;

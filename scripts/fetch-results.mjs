@@ -4,8 +4,8 @@
    - matches in the next two weeks are checked against UEFA's own match feed,
      and UEFA's kick-off time wins if the two differ
    - a match that has started can never be reopened by a bad time
-   With LOOP=1 it repeats every 30 minutes around matches, because GitHub often
-   delays scheduled runs by hours. */
+   With LOOP=1 a run that starts within 10 hours of a match stays alive, because
+   GitHub often delays scheduled runs by hours. It sleeps until nextCheck(). */
 
 import { readFileSync, appendFileSync } from "node:fs";
 import { firebaseAuthHeader } from "./firebase-token.mjs";
@@ -306,6 +306,15 @@ function checkPairings(matches, problems){
   return { good, complete: !missing && good.length === matches.length };
 }
 
+/* When to look again, given the kick-offs that have no result yet: once an hour
+   before kick-off (has the time moved?), then for results from one hour after
+   kick-off, every 30 minutes. Null when no match is near. */
+function nextCheck(kickoffs, now){
+  const near = kickoffs.filter(k => k > now - 6 * HOUR && k < now + 10 * HOUR);
+  if (!near.length) return null;
+  return Math.min(...near.map(k => k - HOUR > now + 60 ? k - HOUR : k + HOUR > now ? k + HOUR : now + HOUR / 2));
+}
+
 async function uefaMatches(now){
   const day = s => new Date(s * 1000).toISOString().slice(0, 10);
   const season = new Date((now + 183 * DAY) * 1000).getUTCFullYear();
@@ -446,29 +455,32 @@ async function main(){
     ...(changes.length?{changes:changes.slice(0,20),changedAt:Date.now()}:{changes:meta0?.fixtureCheck?.changes||null,changedAt:meta0?.fixtureCheck?.changedAt||null})};
 
   say(`${matches.length} fixtures · ${teamCodes.size} teams · ${resultWrites} finished result writes`);
-  /* Still waiting for a result, or kicking off within 10 hours. */
-  const active=[...currentFixtureIds].some(id=>{
-    const k=updates[`fixtures/${id}`]?.k;
-    return k&&k>now-6*HOUR&&k<now+10*HOUR&&!results0[id]&&!updates[`results/${id}`];
-  });
-  if(dry){say("DRY RUN — nothing written");return {active:false,problems};}
+  const next=nextCheck([...currentFixtureIds].filter(id=>updates[`fixtures/${id}`]&&!results0[id]&&!updates[`results/${id}`])
+    .map(id=>updates[`fixtures/${id}`].k),now);
+  if(dry){say("DRY RUN — nothing written");return {next:null,problems};}
 
   const r=await fetch(`${dbUrl}/${ROOT}.json`,{method:"PATCH",headers:{"Content-Type":"application/json",...await firebaseAuthHeader()},body:JSON.stringify(updates)});
   if(!r.ok) throw new Error(`Firebase write failed ${r.status}: ${(await r.text()).slice(0,500)}`);
   say("Firebase sync complete");
-  return {active,problems};
+  return {next,problems};
 }
 
-/* Around matches, keep going for up to 5h20 and then ask the workflow to start
+/* Near matches, stay alive for up to 5h20 and then ask the workflow to start
    a fresh run. Problems make the run fail, so GitHub emails the owner. */
-const began=Date.now(), looping=process.env.LOOP==="1", PAUSE=30*60*1000;
+const began=Date.now(), looping=process.env.LOOP==="1", LIMIT=5.33*HOUR*1000;
 let state=null, failed=false;
 for(;;){
   try{ state=await main(); failed=false; }
   catch(err){ failed=true; say("ERROR",err?.message||String(err)); }
-  if(!looping||!state?.active||Date.now()-began+PAUSE>5.33*HOUR*1000) break;
-  say("matches are close or in progress: next check in 30 minutes");
-  await new Promise(r=>setTimeout(r,PAUSE));
+  if(!looping||!state?.next) break;
+  const wake=failed?Date.now()+HOUR/2*1000:Math.max(state.next*1000,Date.now()+1000);
+  if(wake-began>LIMIT){
+    /* Too long for this run: wait out most of it, then hand over. */
+    await new Promise(r=>setTimeout(r,Math.max(0,began+LIMIT-Date.now())));
+    break;
+  }
+  say("next check:",when(Math.floor(wake/1000)));
+  await new Promise(r=>setTimeout(r,wake-Date.now()));
 }
-if(looping&&state?.active&&process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT,"again=true\n");
+if(looping&&state?.next&&process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT,"again=true\n");
 if(failed||state?.problems?.length) process.exitCode=1;
