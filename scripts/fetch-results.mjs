@@ -1,14 +1,20 @@
 /* UEFA Champions League fixture + result synchronizer for GitHub Actions.
-   football-data.org supplies live match metadata/results, but the complete
-   2026/27 league-phase fixture matrix is validated against UEFA.com's official
-   fixture list (last checked 2026-09-07) before anything is published. */
+   football-data.org supplies fixtures and results. Before publishing:
+   - who plays whom in the league phase must match league-pairings.json
+   - matches in the next two weeks are checked against UEFA's own match feed,
+     and UEFA's kick-off time wins if the two differ
+   - a match that has started can never be reopened by a bad time
+   With LOOP=1 it repeats every 30 minutes around matches, because GitHub often
+   delays scheduled runs by hours. */
 
-import { createHash } from "node:crypto";
+import { readFileSync, appendFileSync } from "node:fs";
 import { firebaseAuthHeader } from "./firebase-token.mjs";
 
 const ROOT = "cl2627";
 const COMPETITION = "CL";
-const UEFA_LEAGUE_PHASE_SIGNATURE = "ba290018a5974093247eda0c1c6e345bd13e6fac943c5db77c0a346c57188fc3";
+const PAIRINGS = new Set(JSON.parse(readFileSync(new URL("./league-pairings.json", import.meta.url), "utf8")));
+const HOUR = 3600, DAY = 24 * HOUR;
+const STARTED = new Set(["IN_PLAY","PAUSED","EXTRA_TIME","PENALTY_SHOOTOUT","SUSPENDED","FINISHED","AWARDED","LIVE"]);
 
 const INCLUDE_STAGES = new Set([
   "LEAGUE_STAGE", "LEAGUE_PHASE", "REGULAR_SEASON", "GROUP_STAGE",
@@ -67,7 +73,7 @@ const UEFA_TEAM_ALIASES = {
   "Liverpool":["liverpool","liverpool fc"],
   "Atlético de Madrid":["atletico de madrid","atletico madrid","club atletico de madrid","atm"],
   "Paris Saint-Germain":["paris saint germain","paris sg","paris","psg"],
-  "Slovan Bratislava":["slovan bratislava","sk slovan bratislava","slo"],
+  "Slovan Bratislava":["slovan bratislava","sk slovan bratislava","s bratislava","slo"],
   "Sporting CP":["sporting cp","sporting lisbon","sporting clube de portugal","spo"],
   "Galatasaray":["galatasaray","galatasaray istanbul","gal"],
   "Napoli":["napoli","ssc napoli","nap"],
@@ -280,30 +286,56 @@ function repairBarcelona(matches){
   return matches;
 }
 
-function parisStamp(utcDate){
-  const parts = new Intl.DateTimeFormat("en-CA",{timeZone:"Europe/Paris",year:"numeric",month:"2-digit",day:"2-digit",hour:"2-digit",minute:"2-digit",hourCycle:"h23"}).formatToParts(new Date(utcDate));
-  const p = Object.fromEntries(parts.map(x=>[x.type,x.value]));
-  return `${p.year}-${p.month}-${p.day}|${p.hour}:${p.minute}`;
+const pairName = m => `${canonicalName(m.homeTeam)} v ${canonicalName(m.awayTeam)}`;
+const when = k => new Date(k * 1000).toISOString().slice(0, 16).replace("T", " ") + " UTC";
+
+/* Splits off league matches whose opponents differ from the official draw.
+   "complete" is true only when all 144 are present and correct; nothing is ever
+   deleted from the database otherwise. */
+function checkPairings(matches, problems){
+  const seen = new Set();
+  const good = matches.filter(m => {
+    if (!isLeagueStage(m)) return true;
+    const key = `${Number(m.matchday)}|${canonicalName(m.homeTeam)}|${canonicalName(m.awayTeam)}`;
+    if (PAIRINGS.has(key) && !seen.has(key)){ seen.add(key); return true; }
+    problems.push(`Matchday ${m.matchday}: ${pairName(m)} is not in the official draw, so it was not updated`);
+    return false;
+  });
+  const missing = PAIRINGS.size - seen.size;
+  if (missing) problems.push(`${missing} league-phase matches are missing from the fixture feed`);
+  return { good, complete: !missing && good.length === matches.length };
 }
 
-function validateAgainstUefa(matches){
-  const league = matches.filter(isLeagueStage);
-  if (league.length !== 144) throw new Error(`UEFA validation failed: expected 144 league-phase fixtures, got ${league.length}`);
-  const byMd = new Map(), counts = new Map();
-  const lines = league.map(m => {
-    const md = Number(m.matchday), home = canonicalName(m.homeTeam), away = canonicalName(m.awayTeam);
-    if (!DISPLAY_NAME[home] || !DISPLAY_NAME[away]) throw new Error(`UEFA validation failed: unrecognized club in MD${md}: ${home} v ${away}`);
-    byMd.set(md,(byMd.get(md)||0)+1);
-    counts.set(home,(counts.get(home)||0)+1); counts.set(away,(counts.get(away)||0)+1);
-    const [date,time] = parisStamp(m.utcDate).split("|");
-    return `${md}|${date}|${time}|${home}|${away}`;
-  }).sort();
-  for (let md=1;md<=8;md++) if (byMd.get(md)!==18) throw new Error(`UEFA validation failed: MD${md} has ${byMd.get(md)||0} fixtures, expected 18`);
-  if (counts.size !== 36) throw new Error(`UEFA validation failed: expected 36 clubs, got ${counts.size}`);
-  for (const [club,n] of counts) if (n!==8) throw new Error(`UEFA validation failed: ${club} has ${n} league-phase fixtures, expected 8`);
-  const sig = createHash("sha256").update(lines.join("\n")).digest("hex");
-  if (sig !== UEFA_LEAGUE_PHASE_SIGNATURE) throw new Error(`UEFA validation failed: fixture/date/time matrix differs from the official UEFA list (${sig})`);
-  say("UEFA validation passed: 144 fixtures · 36 clubs · 8 games each · dates/times/pairings match official list");
+async function uefaMatches(now){
+  const day = s => new Date(s * 1000).toISOString().slice(0, 10);
+  const season = new Date((now + 183 * DAY) * 1000).getUTCFullYear();
+  const list = await getJson(`https://match.uefa.com/v5/matches?competitionId=1&seasonYear=${season}&phase=ALL&order=ASC&offset=0&limit=200&fromDate=${day(now - 3 * DAY)}&toDate=${day(now + 15 * DAY)}`);
+  if (!Array.isArray(list)) throw new Error("unexpected answer");
+  return list.map(x => ({
+    name: `${canonicalName({ name: x.homeTeam?.internationalName })} v ${canonicalName({ name: x.awayTeam?.internationalName })}`,
+    k: Math.floor(Date.parse(x.kickOffTime?.dateTime) / 1000), status: String(x.status || "").toUpperCase()
+  })).filter(x => Number.isFinite(x.k));
+}
+
+/* Decides the kick-off time to publish. Returns null to leave the match alone. */
+function safeKickoff(m, fx, old, uefa, now, problems, changes){
+  const name = pairName(m), soon = fx.k > now - 3 * HOUR && fx.k < now + 14 * DAY;
+  const u = (uefa || []).filter(x => x.name === name && Math.abs(x.k - fx.k) < 10 * DAY).sort((a, b) => Math.abs(a.k - fx.k) - Math.abs(b.k - fx.k))[0];
+  let k = u ? u.k : fx.k;
+  if (u && u.k !== fx.k) changes.push(`${name}: UEFA says ${when(u.k)}, other source said ${when(fx.k)}; using UEFA`);
+  if (!u && uefa && soon){
+    problems.push(`${name} on ${when(fx.k)} was not found in UEFA's list`);
+    if (!old) return null;
+  }
+  if (!uefa && fx.k > now && fx.k < now + DAY) problems.push(`${name} starts within a day but UEFA's list could not be checked`);
+  const started = STARTED.has(fx.status) || (u && STARTED.has(u.status));
+  if (started && k > now) k = old && old.k <= now ? old.k : now - 1;
+  if (!started && old && old.k <= now && k > now && !u){
+    problems.push(`${name}: a later time was offered after kick-off without UEFA confirming it; kept locked`);
+    k = old.k;
+  }
+  if (old && old.k !== k) changes.push(`${name}: kick-off moved from ${when(old.k)} to ${when(k)}`);
+  return { k, started, verified: !!u };
 }
 
 async function getJson(url,opts={}){
@@ -327,14 +359,20 @@ async function main(){
   let matches=(Array.isArray(data?.matches)?data.matches:[]).filter(included);
   if(!matches.length) throw new Error("football-data returned no main-tournament Champions League matches");
   matches=repairBarcelona(matches);
-  validateAgainstUefa(matches);
+  const now=Math.floor(Date.now()/1000), problems=[], changes=[];
+  const {good,complete}=checkPairings(matches,problems);
+  matches=good;
+  let uefa=null;
+  try{ uefa=await uefaMatches(now); if(!uefa.length) uefa=null; }
+  catch(e){ say("UEFA list unavailable:",e?.message||String(e)); }
 
-  const [existingResults,existingFixtures,existingTeams,existingPreds,existingKickoffs] = await Promise.all([
+  const [existingResults,existingFixtures,existingTeams,existingPreds,existingKickoffs,meta0] = await Promise.all([
     getJson(`${dbUrl}/${ROOT}/results.json`),
     getJson(`${dbUrl}/${ROOT}/fixtures.json`),
     getJson(`${dbUrl}/${ROOT}/teams.json`),
     getJson(`${dbUrl}/${ROOT}/preds.json`),
-    getJson(`${dbUrl}/${ROOT}/kickoffs.json`)
+    getJson(`${dbUrl}/${ROOT}/kickoffs.json`),
+    getJson(`${dbUrl}/${ROOT}/meta.json`)
   ]);
   const results0=existingResults||{}, fixtures0=existingFixtures||{}, teams0=existingTeams||{}, preds0=existingPreds||{}, kick0=existingKickoffs||{};
   const updates={}, teamCodes=new Set(), currentFixtureIds=new Set(), byApiId=new Map();
@@ -345,15 +383,25 @@ async function main(){
     teamCodes.add(h);teamCodes.add(a);
     updates[`teams/${h}`]=teamPayload(m.homeTeam);
     updates[`teams/${a}`]=teamPayload(m.awayTeam);
-    const fx=fixturePayload(m);
+    const fx=fixturePayload(m), old=fixtures0[fx.id];
+    if(!Number.isFinite(fx.k)){ problems.push(`${pairName(m)} has no kick-off time`); currentFixtureIds.add(fx.id); continue; }
+    const kick=safeKickoff(m,fx,old,uefa,now,problems,changes);
+    if(!kick) continue;
+    fx.k=kick.k;
+    if(kick.verified) fx.checked=now;
+    else if(old?.checked) fx.checked=old.checked;
+    if(kick0[fx.id]&&kick0[fx.id]!==fx.k){
+      if(kick.started&&kick0[fx.id]>now) updates[`kickoffs/${fx.id}`]=null;
+      else if(fx.k>now-3*HOUR&&fx.k<now+14*DAY) problems.push(`${pairName(m)}: the time set by an admin (${when(kick0[fx.id])}) differs from ${when(fx.k)}`);
+    }
     currentFixtureIds.add(fx.id);
     if (fx.apiId != null) byApiId.set(String(fx.apiId),fx);
     updates[`fixtures/${fx.id}`]=fx;
-    const rr=resultPayload(m),old=results0[fx.id];
-    if(rr&&(!old||old.src==="auto")){updates[`results/${fx.id}`]=rr;resultWrites++;}
+    const rr=resultPayload(m),oldResult=results0[fx.id];
+    if(rr&&(!oldResult||oldResult.src==="auto")){updates[`results/${fx.id}`]=rr;resultWrites++;}
   }
 
-  for (const [oldId,oldFx] of Object.entries(fixtures0)){
+  if (complete) for (const [oldId,oldFx] of Object.entries(fixtures0)){
     if (!oldFx || Number(oldFx.mw)>8 || currentFixtureIds.has(oldId)) continue;
     const replacement = oldFx.apiId != null ? byApiId.get(String(oldFx.apiId)) : null;
     if (replacement && replacement.id !== oldId){
@@ -366,7 +414,7 @@ async function main(){
     updates[`results/${oldId}`]=null;
     updates[`kickoffs/${oldId}`]=null;
   }
-  for (const code of Object.keys(teams0)) if (!teamCodes.has(code)) updates[`teams/${code}`]=null;
+  if (complete) for (const code of Object.keys(teams0)) if (!teamCodes.has(code)) updates[`teams/${code}`]=null;
 
   try{
     const stData=await getJson(`https://api.football-data.org/v4/competitions/${COMPETITION}/standings`,{headers:{"X-Auth-Token":token,"Accept":"application/json"}});
@@ -391,14 +439,36 @@ async function main(){
   const md3=Object.entries(updates).filter(([p,v])=>p.startsWith("fixtures/")&&v&&v.mw===3)
     .map(([,v])=>(updates[`kickoffs/${v.id}`]||kick0[v.id]||v.k)*1000);
   if(md3.length) updates["meta/titleDeadline"]=Math.min(...md3);
-  updates["meta/fixtureValidation"]="UEFA.com official 2026/27 league-phase list · verified 2026-09-07";
+  for(const x of changes) say("changed:",x);
+  for(const x of problems) say("PROBLEM:",x);
+  updates["meta/fixtureValidation"]=null;
+  updates["meta/fixtureCheck"]={at:Date.now(),uefa:!!uefa,problems:problems.slice(0,20),
+    ...(changes.length?{changes:changes.slice(0,20),changedAt:Date.now()}:{changes:meta0?.fixtureCheck?.changes||null,changedAt:meta0?.fixtureCheck?.changedAt||null})};
 
   say(`${matches.length} fixtures · ${teamCodes.size} teams · ${resultWrites} finished result writes`);
-  if(dry){say("DRY RUN — nothing written");return;}
+  /* Still waiting for a result, or kicking off within 10 hours. */
+  const active=[...currentFixtureIds].some(id=>{
+    const k=updates[`fixtures/${id}`]?.k;
+    return k&&k>now-6*HOUR&&k<now+10*HOUR&&!results0[id]&&!updates[`results/${id}`];
+  });
+  if(dry){say("DRY RUN — nothing written");return {active:false,problems};}
 
   const r=await fetch(`${dbUrl}/${ROOT}.json`,{method:"PATCH",headers:{"Content-Type":"application/json",...await firebaseAuthHeader()},body:JSON.stringify(updates)});
   if(!r.ok) throw new Error(`Firebase write failed ${r.status}: ${(await r.text()).slice(0,500)}`);
   say("Firebase sync complete");
+  return {active,problems};
 }
 
-main().catch(err=>{say("ERROR",err?.message||String(err));process.exit(1);});
+/* Around matches, keep going for up to 5h20 and then ask the workflow to start
+   a fresh run. Problems make the run fail, so GitHub emails the owner. */
+const began=Date.now(), looping=process.env.LOOP==="1", PAUSE=30*60*1000;
+let state=null, failed=false;
+for(;;){
+  try{ state=await main(); failed=false; }
+  catch(err){ failed=true; say("ERROR",err?.message||String(err)); }
+  if(!looping||!state?.active||Date.now()-began+PAUSE>5.33*HOUR*1000) break;
+  say("matches are close or in progress: next check in 30 minutes");
+  await new Promise(r=>setTimeout(r,PAUSE));
+}
+if(looping&&state?.active&&process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT,"again=true\n");
+if(failed||state?.problems?.length) process.exitCode=1;

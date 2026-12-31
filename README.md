@@ -41,7 +41,7 @@ The Premier League app uses a different Firebase project, so the two never colli
 2. In the new repository go to **Settings → Secrets and variables → Actions** and add a repository secret named **`TK2`** containing the same football-data.org API token used by the Premier League repository. GitHub does not automatically copy repository secrets to a new repository.
    Also add **`FIREBASE_SERVICE_ACCOUNT`**, described in `security/SETUP.md`.
 3. Upload/push the contents of this folder to the repository root.
-4. Open **Actions → Sync Champions League fixtures and results → Run workflow** once. The workflow then runs hourly automatically.
+4. Open **Actions → Sync Champions League fixtures and results → Run workflow** once. It then runs by itself: a few times a day normally, and every 30 minutes around matches.
 5. Open **Actions → Update Champions League Betable model → Run workflow** once after the fixture sync. If it happens to run before fixtures exist, it exits cleanly and waits for the next run.
 6. Go to **Settings → Pages** and choose **Deploy from a branch → main → /(root)**.
 

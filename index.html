@@ -2803,6 +2803,21 @@ function latestFeed(limit){
    Passwords are held by Firebase Authentication. A forgotten one is replaced
    with security/accounts.mjs on the admin's computer, not from this page.
    ════════════════════════════════════════════════════════════════════════ */
+/* Admin view of the automatic check against UEFA's fixture list. */
+function fixtureCheckPanel(){
+  const c = meta.fixtureCheck;
+  if (!c) return "";
+  const list = (title, items) => items && items.length
+    ? "<p><b>" + title + "</b></p><ul>" + items.map(x => "<li>" + esc(x) + "</li>").join("") + "</ul>" : "";
+  const bad = c.problems && c.problems.length;
+  return '<div class="panel"><div class="panel-h"><h3>Fixture check</h3><small>'
+    + esc(fmtShortDay(c.at) + " " + fmtTime(c.at)) + '</small></div><div class="prose">'
+    + "<p>" + (bad ? "⚠ Please check these matches." : c.uefa ? "✓ Times and opponents match UEFA for the next two weeks."
+      : "UEFA's list could not be reached at the last check.") + "</p>"
+    + list("Problems", c.problems)
+    + list("Last changes" + (c.changedAt ? " · " + fmtShortDay(c.changedAt) : ""), c.changes) + "</div></div>";
+}
+
 function playerAdminPanel(){
   if (!isAdmin) return "";
   const t = tallies();
@@ -2816,7 +2831,7 @@ function playerAdminPanel(){
       + "</div>";
   }).join("");
 
-  return '<div class="panel"><div class="panel-h"><h3>Players</h3>'
+  return fixtureCheckPanel() + '<div class="panel"><div class="panel-h"><h3>Players</h3>'
     + "<small>" + Object.keys(players).length + " signed up</small></div>"
     + '<div class="prose" style="padding:11px 13px 5px;font-size:12px">'
     + "To reset a forgotten password, run the account tool on the admin computer "
@@ -3015,7 +3030,7 @@ function viewRules(){
     + '<li><b>Other players\' picks stay hidden until kick-off.</b></li>'
     + '<li>You can edit your own score as many times as you want before the lock.</li>'
     + '<li>Incomplete predictions score zero. Ties on the player scoreboard are broken by exact scores, then 2-pointers.</li>'
-    + '<li>Fixtures, changed kick-off times and finished results are synchronized hourly from football-data.org; admins can still correct a score or time manually.</li>'
+    + '<li>Fixtures, changed kick-off times and finished results are synchronized from football-data.org, every 30 minutes around matches, and checked against UEFA; admins can still correct a score or time manually.</li>'
     + '</ul></div></div>';
 }
 
