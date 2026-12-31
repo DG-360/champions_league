@@ -1225,12 +1225,12 @@ tbody tr:hover{background:rgba(255,255,255,.018)}
 <script>
 /* Firebase web key (Project settings → General → Your apps). It only identifies
    the project and is safe to publish; the database rules do the protecting. */
-const FIREBASE_API_KEY = "";
+const FIREBASE_API_KEY = "AIzaSyCT_RB6S0--MbRjyjolDbJy5vuWHYL-7eg";
 /* Opened from localhost, the app talks only to the local test emulator. */
 const LOCAL_TEST = ["localhost", "127.0.0.1"].includes(location.hostname);
 const DB_URL     = LOCAL_TEST
   ? "http://127.0.0.1:9000?ns=demo-ucl-default-rtdb"
-  : "https://world-cup-2026-predictio-7c7b2-default-rtdb.firebaseio.com";
+  : "https://cppl2027-default-rtdb.firebaseio.com";
 const ROOT      = "cl2627";
 
 /* ── CLUB CRESTS ───────────────────────────────────────────────────────────
@@ -1249,7 +1249,7 @@ const ROOT      = "cl2627";
 const CREST_DIR = "crests";
 const CREST_EXT = "png";
 
-firebase.initializeApp({apiKey: FIREBASE_API_KEY || (LOCAL_TEST ? "local-test" : "missing"), databaseURL: DB_URL});
+firebase.initializeApp({apiKey: LOCAL_TEST ? "local-test" : FIREBASE_API_KEY, databaseURL: DB_URL});
 const auth = firebase.auth();
 if (LOCAL_TEST) auth.useEmulator("http://127.0.0.1:9099", { disableWarnings: true });
 const db = firebase.database();

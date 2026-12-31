@@ -1,11 +1,11 @@
 /* Local account tool. Run on your own computer, never in GitHub Actions
    (this repo's Actions logs are public).
 
+     node accounts.mjs copy-old [--apply]    copy data from the old database
      node accounts.mjs migrate [--apply]     give existing players real logins
      node accounts.mjs make-admin <name>
      node accounts.mjs set-password <name>   new temporary password
      node accounts.mjs delete-login <name>   after removing a player in the app
-     node accounts.mjs cleanup [--apply]     delete the old public password hashes
 
    Needs GOOGLE_APPLICATION_CREDENTIALS and FIREBASE_DB_URL. */
 import { initializeApp, applicationDefault } from "firebase-admin/app";
@@ -18,7 +18,7 @@ import { join } from "node:path";
 
 const [cmd, ...rest] = process.argv.slice(2);
 const apply = rest.includes("--apply");
-const name = rest.filter(x => x !== "--apply").join(" ");
+const name = rest.filter(x => !x.startsWith("--")).join(" ");
 const databaseURL = process.env.FIREBASE_DB_URL;
 if (!databaseURL) throw new Error("Set FIREBASE_DB_URL first");
 
@@ -71,18 +71,39 @@ async function migrate(){
   if (!apply) console.log("Preview only. Add --apply to create the logins.");
 }
 
-async function cleanup(){
-  const players = await getPlayers(), updates = { "meta/adminHash": null };
-  for (const [pid, p] of Object.entries(players)){
-    if (!await find(auth.getUser(pid))) throw new Error(`${p.name} has no login yet; run migrate first`);
-    updates[`players/${pid}/pw`] = null;
+/* Copies the old open database here, leaving out password hashes and the old
+   admin key. Strangers could write to the old one, so ids and images are checked. */
+const OLD = "https://world-cup-2026-predictio-7c7b2-default-rtdb.firebaseio.com/cl2627.json";
+const IMAGE = /^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+\/=]+$/;
+function checkKeys(o, path){
+  if (!o || typeof o !== "object") return;
+  for (const [k, v] of Object.entries(o)){
+    if (!/^[A-Za-z0-9_-]+$/.test(k)) throw new Error(`Suspicious key in old data: ${path}/${JSON.stringify(k)}`);
+    checkKeys(v, path + "/" + k);
   }
-  console.log(`${apply ? "Deleting" : "Would delete"} old hashes for ${Object.keys(players).length} players and the admin key`);
-  if (apply) await root.update(updates);
+}
+async function copyOld(){
+  const r = await fetch(OLD);
+  if (!r.ok) throw new Error(`Could not read the old database: HTTP ${r.status}`);
+  const d = await r.json();
+  if (!d?.players) throw new Error("The old database has no players");
+  checkKeys(d, "cl2627");
+  for (const [id, m] of Object.entries(d.fixtures || {})) if (m.id !== id) throw new Error(`Suspicious fixture: ${id}`);
+  const images = (o, get, drop) => { for (const k of Object.keys(o || {})) if (get(k) != null && !(IMAGE.test(get(k)) && get(k).length <= 120000)){ console.log(`skipped a bad image: ${k}`); drop(k); } };
+  for (const p of Object.values(d.players)) delete p.pw;
+  images(d.players, k => d.players[k].photo, k => delete d.players[k].photo);
+  images(d.crests, k => d.crests[k], k => delete d.crests[k]);
+  if (d.meta) { delete d.meta.adminHash; delete d.meta.adminPasswordReset20260904; }
+  delete d.admins; delete d.removed;
+  const count = Object.entries(d).map(([k, v]) => `${k} ${Object.keys(v).length}`).join(", ");
+  if (Object.keys(await getPlayers()).length && !rest.includes("--overwrite"))
+    throw new Error("The new database already has players. Add --overwrite to replace the copied data");
+  console.log(`${apply ? "Copying" : "Would copy"}: ${count}`);
+  if (apply) await root.update(d);
 }
 
 const commands = {
-  migrate, cleanup,
+  migrate, "copy-old": copyOld,
   "make-admin": async () => {
     const pid = await playerId();
     if (!await find(auth.getUser(pid))) throw new Error("That player has no login yet; run migrate first");
@@ -101,6 +122,6 @@ const commands = {
   }
 };
 try {
-  if (!commands[cmd] || (!name && !["migrate", "cleanup"].includes(cmd))) throw new Error("See the top of accounts.mjs for usage");
+  if (!commands[cmd] || (!name && !["migrate", "copy-old"].includes(cmd))) throw new Error("See the top of accounts.mjs for usage");
   await commands[cmd](); process.exit(0);
 } catch (e){ console.error("ERROR:", e.message); process.exit(1); }

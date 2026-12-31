@@ -29,11 +29,11 @@ If this folder is pushed to a repository named `DG-360/champions_league` and Git
 
 ## Data separation
 
-This app uses the same Firebase database URL as the other predictor, but all Champions League data is stored under:
+This app has its own Firebase project, `cppl2027`. All data is stored under:
 
 `cl2627`
 
-The Premier League app uses its own root, so accounts, predictions, results, crests, Fanzone posts, and admin settings do not collide.
+The Premier League app uses a different Firebase project, so the two never collide.
 
 ## First-time setup
 

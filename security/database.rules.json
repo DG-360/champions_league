@@ -1,15 +1,7 @@
-// DO NOT PUBLISH until compared with the rules currently live in Firebase.
-// Publishing replaces the rules for the WHOLE database, not just this app.
-// - cl2627: Champions League, locked down.
-// - pl2627: Premier League, still OPEN to anyone so that site keeps working.
-// - Any other top-level folder is blocked unless it is added here first.
-// GitHub Actions use a service account, which is not limited by these rules.
+// Rules for the cppl2027 database. GitHub Actions use a service account,
+// which is not limited by these rules.
 {
   "rules": {
-    "pl2627": {
-      ".read": true,
-      ".write": true
-    },
     "cl2627": {
       ".read": true,
       "players": {

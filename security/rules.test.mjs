@@ -102,7 +102,6 @@ await t(true, "remove player", "PATCH", "", { [`players/${A.id}`]: null, [`remov
   [`boots/${A.id}`]: null, [`fans/${A.id}`]: null, [`preds/late/${A.id}`]: null, [`preds/open/${A.id}`]: null, ...del(P4),
   [`fanzone/open/reactions/${P2}/${A.id}`]: null }, ADM);
 await t(false, "removed player predicts", "PUT", `preds/open/${A.id}/h`, 1, A);
-// other apps
-n++; if (await call("PUT", "pl2627/test", 1) !== 200) { bad++; console.log("FAIL pl2627 should stay as it was"); }
+// anything else
 n++; if (await call("PUT", "other/test", 1) === 200) { bad++; console.log("FAIL unknown root should be closed"); }
 console.log(`${n - bad}/${n} passed`); process.exit(bad ? 1 : 0);
